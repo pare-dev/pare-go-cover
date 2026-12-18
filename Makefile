@@ -3,7 +3,7 @@
 GO ?= go
 GO_TEST_FLAGS ?=
 STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || echo "$$($(GO) env GOPATH)/bin/staticcheck")
-COVER_OUT ?= /tmp/pare-go-cover-dogfood.json
+COVER_OUT ?= coverage.json
 
 fmt:
 	@unformatted=$$(gofmt -l .); \
