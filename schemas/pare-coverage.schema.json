@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/pare-dev/pare-spec/schemas/pare-coverage.schema.json",
+  "title": "pare Coverage Artifact (v0.1)",
+  "type": "object",
+  "required": ["meta", "files"],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": ["producer", "version", "go_version", "goos", "goarch"],
+      "properties": {
+        "producer": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 },
+        "go_version": { "type": "string", "minLength": 1 },
+        "goos": { "type": "string", "minLength": 1 },
+        "goarch": { "type": "string", "minLength": 1 }
+      }
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["executed_lines", "missing_lines", "executed_branches", "missing_branches"],
+        "properties": {
+          "executed_lines": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 1 }
+          },
+          "missing_lines": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 1 }
+          },
+          "executed_branches": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                { "type": "integer" },
+                { "type": "integer" }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "missing_branches": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "prefixItems": [
+                { "type": "integer" },
+                { "type": "integer" }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        }
+      }
+    }
+  }
+}
