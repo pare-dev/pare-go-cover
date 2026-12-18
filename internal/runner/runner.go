@@ -56,6 +56,7 @@ func Run(cfg Config) (report.Report, int, error) {
 	if err != nil {
 		return report.Report{}, 2, fmt.Errorf("abs workdir: %w", err)
 	}
+	absWorkDir = resolvePath(absWorkDir)
 
 	if cfg.CoverProfile != "" {
 		rep, err := ParseCoverProfile(absWorkDir, cfg.CoverProfile)
@@ -80,6 +81,7 @@ func Run(cfg Config) (report.Report, int, error) {
 		return report.Report{}, 2, fmt.Errorf("create temp dir: %w", err)
 	}
 	defer os.RemoveAll(tmpDir)
+	tmpDir = resolvePath(tmpDir)
 
 	reg := instrument.NewRegistry()
 	overlay := overlayConfig{Replace: make(map[string]string)}
@@ -164,6 +166,13 @@ func Run(cfg Config) (report.Report, int, error) {
 		return rep, 1, testErr
 	}
 	return rep, 0, nil
+}
+
+func resolvePath(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return resolved
+	}
+	return p
 }
 
 func discoverGoFiles(root string) ([]string, error) {

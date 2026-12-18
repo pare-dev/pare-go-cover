@@ -126,6 +126,37 @@ func TestEval(t *testing.T) {
 	}
 }
 
+func TestOverlaySymlinkedWorkDir(t *testing.T) {
+	realDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(realDir, "go.mod"), []byte("module example.com/sym\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realDir, "sym.go"), []byte("package sym\n\nfunc Check(ok bool) int {\n\tif ok {\n\t\treturn 1\n\t}\n\treturn 0\n}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(realDir, "sym_test.go"), []byte("package sym\n\nimport \"testing\"\n\nfunc TestCheck(t *testing.T) { if Check(true) != 1 { t.Fail() } }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	linkParent := t.TempDir()
+	linkDir := filepath.Join(linkParent, "mod-link")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Skipf("symlinks not supported in this environment: %v", err)
+	}
+
+	rep, code, err := Run(Config{WorkDir: linkDir})
+	if err != nil || code != 0 {
+		t.Fatalf("Run(symlink) code=%d err=%v", code, err)
+	}
+	fc, ok := rep.Files["sym.go"]
+	if !ok {
+		t.Fatalf("expected sym.go in report, got %v", rep.Files)
+	}
+	if len(fc.ExecutedLines) == 0 || len(fc.ExecutedBranches) == 0 {
+		t.Fatalf("expected executed lines and branches through symlinked workdir, got %+v", fc)
+	}
+}
+
 func TestParseCoverProfileAndErrors(t *testing.T) {
 	tmpDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(tmpDir, "go.mod"), []byte("module example.com/cp\n\ngo 1.22\n"), 0o644); err != nil {
