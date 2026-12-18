@@ -162,6 +162,9 @@ other/b.go:1.1,2.2 1 1
 	if _, ok := rep.Files["other/b.go"]; !ok {
 		t.Fatalf("expected other/b.go in report, got %v", rep.Files)
 	}
+	if got := normalizeCoverFile("example.com/cp", tmpDir, filepath.Join(tmpDir, "abs", "c.go")); got != "abs/c.go" {
+		t.Fatalf("normalizeCoverFile(abs) = %q, want %q", got, "abs/c.go")
+	}
 
 	// readModulePath without go.mod and without module line.
 	noModDir := t.TempDir()

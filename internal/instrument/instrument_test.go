@@ -143,12 +143,23 @@ func mayFail(x int) error {
 		t.Fatalf("expected lineProbes>0 and branchProbes>=20, got lines=%d branches=%d", lineProbes, branchProbes)
 	}
 
-	// Verify RuntimeSource parses as valid Go (including maxProbeID == 0).
-	for _, maxID := range []uint32{0, reg.MaxID()} {
-		rt := RuntimeSource("sample", maxID)
-		if _, err := parser.ParseFile(token.NewFileSet(), "pare_cover_rt.go", rt, 0); err != nil {
-			t.Fatalf("RuntimeSource(%d) is not valid Go: %v\n%s", maxID, err, rt)
-		}
+	if reg.MaxID() == 0 {
+		t.Fatalf("expected reg.MaxID() > 0")
+	}
+	// Verify RuntimeSource parses as valid Go and sizes __pareHits accurately.
+	rt0 := RuntimeSource("sample", 0)
+	if !strings.Contains(string(rt0), "make([]uint32, 2)") {
+		t.Fatalf("RuntimeSource(0) should allocate minimum size 2:\n%s", rt0)
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), "pare_cover_rt.go", rt0, 0); err != nil {
+		t.Fatalf("RuntimeSource(0) is not valid Go: %v\n%s", err, rt0)
+	}
+	rtN := RuntimeSource("sample", 10)
+	if !strings.Contains(string(rtN), "make([]uint32, 11)") {
+		t.Fatalf("RuntimeSource(10) should allocate size 11:\n%s", rtN)
+	}
+	if _, err := parser.ParseFile(token.NewFileSet(), "pare_cover_rt.go", rtN, 0); err != nil {
+		t.Fatalf("RuntimeSource(10) is not valid Go: %v\n%s", err, rtN)
 	}
 }
 
