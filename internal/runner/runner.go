@@ -22,6 +22,7 @@ type Config struct {
 	WorkDir      string
 	Targets      []string
 	CoverProfile string
+	Tags         string
 	Stdout       io.Writer
 	Stderr       io.Writer
 }
@@ -63,6 +64,7 @@ func Run(cfg Config) (report.Report, int, error) {
 		if err != nil {
 			return report.Report{}, 2, err
 		}
+		rep.Meta.BuildTags = parseBuildTags(cfg.Tags)
 		return rep, 0, nil
 	}
 
@@ -140,8 +142,11 @@ func Run(cfg Config) (report.Report, int, error) {
 	}
 
 	tracePath := filepath.Join(tmpDir, "trace.log")
-	args := make([]string, 0, 4+len(targets))
+	args := make([]string, 0, 6+len(targets))
 	args = append(args, "test", "-count=1", "-overlay", overlayPath)
+	if cfg.Tags != "" {
+		args = append(args, "-tags", cfg.Tags)
+	}
 	args = append(args, targets...)
 
 	cmd := exec.Command("go", args...)
@@ -162,10 +167,28 @@ func Run(cfg Config) (report.Report, int, error) {
 	}
 
 	rep := buildReport(trackedFiles, reg, hits)
+	rep.Meta.BuildTags = parseBuildTags(cfg.Tags)
 	if testErr != nil {
 		return rep, 1, testErr
 	}
 	return rep, 0, nil
+}
+
+func parseBuildTags(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t'
+	})
+	sort.Strings(parts)
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if len(out) == 0 || out[len(out)-1] != p {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func resolvePath(p string) string {

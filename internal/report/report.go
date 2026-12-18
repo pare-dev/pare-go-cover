@@ -2,6 +2,7 @@ package report
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,16 +14,17 @@ const (
 	// ProducerName is the canonical producer identifier for pare-go-cover.
 	ProducerName = "pare-go-cover"
 	// Version is the current producer version.
-	Version = "0.1.0"
+	Version = "0.1.2"
 )
 
 // Meta holds producer and environment metadata matching pare-coverage.schema.json.
 type Meta struct {
-	Producer  string `json:"producer"`
-	Version   string `json:"version"`
-	GoVersion string `json:"go_version"`
-	GOOS      string `json:"goos"`
-	GOARCH    string `json:"goarch"`
+	Producer  string   `json:"producer"`
+	Version   string   `json:"version"`
+	GoVersion string   `json:"go_version"`
+	GOOS      string   `json:"goos"`
+	GOARCH    string   `json:"goarch"`
+	BuildTags []string `json:"build_tags,omitempty"`
 }
 
 // FileCoverage holds raw executed and missing lines and branches for a single file.
@@ -39,14 +41,22 @@ type Report struct {
 	Files map[string]FileCoverage `json:"files"`
 }
 
-// NewMeta returns Meta populated with the current Go runtime environment.
+// NewMeta returns Meta populated with the active Go runtime/environment platform.
 func NewMeta() Meta {
+	goos := os.Getenv("GOOS")
+	if goos == "" {
+		goos = runtime.GOOS
+	}
+	goarch := os.Getenv("GOARCH")
+	if goarch == "" {
+		goarch = runtime.GOARCH
+	}
 	return Meta{
 		Producer:  ProducerName,
 		Version:   Version,
 		GoVersion: runtime.Version(),
-		GOOS:      runtime.GOOS,
-		GOARCH:    runtime.GOARCH,
+		GOOS:      goos,
+		GOARCH:    goarch,
 	}
 }
 
@@ -79,16 +89,46 @@ func Normalize(r *Report) {
 	}
 }
 
-var jsonMarshalIndent = json.MarshalIndent
+var jsonMarshal = json.Marshal
 
-// MarshalJSON normalizes r and returns deterministic, indented JSON with a trailing newline.
+// MarshalJSON normalizes r and returns deterministic, compact single-line JSON with a trailing newline.
 func MarshalJSON(r Report) ([]byte, error) {
 	Normalize(&r)
-	data, err := jsonMarshalIndent(r, "", "  ")
+	data, err := jsonMarshal(r)
 	if err != nil {
 		return nil, err
 	}
 	return append(data, '\n'), nil
+}
+
+// FormatSummary renders a concise, deterministic human-readable coverage table.
+func FormatSummary(r Report) string {
+	Normalize(&r)
+	files := make([]string, 0, len(r.Files))
+	for k := range r.Files {
+		files = append(files, k)
+	}
+	sort.Strings(files)
+
+	var b strings.Builder
+	fmt.Fprintf(&b, "%-40s  %13s  %16s\n", "File", "Missing Lines", "Missing Branches")
+	totalMissLines := 0
+	totalMissBranches := 0
+	for _, f := range files {
+		fc := r.Files[f]
+		ml := len(fc.MissingLines)
+		mb := len(fc.MissingBranches)
+		totalMissLines += ml
+		totalMissBranches += mb
+		fmt.Fprintf(&b, "%-40s  %13d  %16d\n", f, ml, mb)
+	}
+	status := "PASS"
+	if totalMissLines > 0 || totalMissBranches > 0 {
+		status = "FAIL"
+	}
+	fmt.Fprintf(&b, "Total (%d files): %d missing lines, %d missing branches [%s]\n",
+		len(files), totalMissLines, totalMissBranches, status)
+	return b.String()
 }
 
 // WriteFile writes the normalized JSON report to path, creating parent directories if needed.

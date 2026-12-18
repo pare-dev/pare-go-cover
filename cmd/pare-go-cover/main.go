@@ -23,9 +23,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	outPath := fs.String("o", "coverage.json", "output path for pare coverage JSON artifact")
 	coverProfile := fs.String("coverprofile", "", "optional Go coverprofile input path")
 	workDir := fs.String("C", "", "working directory (defaults to current directory)")
+	tags := fs.String("tags", "", "comma- or space-separated Go build tags")
+	var quiet bool
+	fs.BoolVar(&quiet, "q", false, "suppress terminal coverage summary")
+	fs.BoolVar(&quiet, "quiet", false, "suppress terminal coverage summary")
 
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: pare-go-cover [-o coverage.json] [-coverprofile path] [packages...]\n")
+		fmt.Fprintf(stderr, "Usage: pare-go-cover [-o coverage.json] [-coverprofile path] [-tags tags] [-q] [packages...]\n")
 		fs.PrintDefaults()
 	}
 
@@ -46,6 +50,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		WorkDir:      *workDir,
 		Targets:      targets,
 		CoverProfile: *coverProfile,
+		Tags:         *tags,
 		Stdout:       stdout,
 		Stderr:       stderr,
 	})
@@ -57,6 +62,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if writeErr := report.WriteFile(*outPath, rep); writeErr != nil {
 		fmt.Fprintf(stderr, "pare-go-cover: write %s: %v\n", *outPath, writeErr)
 		return 2
+	}
+	if !quiet {
+		fmt.Fprint(stdout, report.FormatSummary(rep))
 	}
 
 	if code != 0 {

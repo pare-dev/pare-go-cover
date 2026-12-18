@@ -65,8 +65,12 @@ func TestMarshalJSONDeterminismAndSchema(t *testing.T) {
 		t.Fatalf("MarshalJSON() is not deterministic:\n%s\nvs\n%s", b1, b2)
 	}
 
-	// Verify map keys are sorted: "a/file.go" appears before "z/file.go".
+	// Verify dense single-line JSON (only a single trailing newline).
 	s := string(b1)
+	if strings.Count(s, "\n") != 1 || !strings.HasSuffix(s, "\n") {
+		t.Fatalf("expected compact single-line JSON with trailing newline, got:\n%s", s)
+	}
+	// Verify map keys are sorted: "a/file.go" appears before "z/file.go".
 	if strings.Index(s, `"a/file.go"`) > strings.Index(s, `"z/file.go"`) {
 		t.Fatalf("expected sorted file keys in JSON output:\n%s", s)
 	}
@@ -127,9 +131,9 @@ func TestMarshalJSONAndWriteFileErrors(t *testing.T) {
 	}
 
 	// MarshalJSON error via hook.
-	orig := jsonMarshalIndent
-	defer func() { jsonMarshalIndent = orig }()
-	jsonMarshalIndent = func(any, string, string) ([]byte, error) {
+	orig := jsonMarshal
+	defer func() { jsonMarshal = orig }()
+	jsonMarshal = func(any) ([]byte, error) {
 		return nil, errors.New("marshal boom")
 	}
 	if _, err := MarshalJSON(Report{}); err == nil {
@@ -137,5 +141,44 @@ func TestMarshalJSONAndWriteFileErrors(t *testing.T) {
 	}
 	if err := WriteFile(filepath.Join(tmpDir, "err.json"), Report{}); err == nil {
 		t.Fatalf("expected WriteFile error when MarshalJSON fails")
+	}
+}
+
+func TestNewMetaPlatformEnvAndFormatSummary(t *testing.T) {
+	t.Setenv("GOOS", "darwin")
+	t.Setenv("GOARCH", "arm64")
+	m := NewMeta()
+	if m.GOOS != "darwin" || m.GOARCH != "arm64" {
+		t.Fatalf("NewMeta() = %+v, want darwin/arm64", m)
+	}
+
+	passOut := FormatSummary(Report{
+		Meta: m,
+		Files: map[string]FileCoverage{
+			"a.go": {ExecutedLines: []int{1}},
+		},
+	})
+	if !strings.Contains(passOut, "[PASS]") || !strings.Contains(passOut, "a.go") {
+		t.Fatalf("expected [PASS] summary, got:\n%s", passOut)
+	}
+
+	failLinesOut := FormatSummary(Report{
+		Meta: m,
+		Files: map[string]FileCoverage{
+			"b.go": {MissingLines: []int{2}},
+		},
+	})
+	if !strings.Contains(failLinesOut, "[FAIL]") {
+		t.Fatalf("expected [FAIL] summary for missing lines, got:\n%s", failLinesOut)
+	}
+
+	failBranchesOut := FormatSummary(Report{
+		Meta: m,
+		Files: map[string]FileCoverage{
+			"c.go": {MissingBranches: [][2]int{{3, -3}}},
+		},
+	})
+	if !strings.Contains(failBranchesOut, "[FAIL]") {
+		t.Fatalf("expected [FAIL] summary for missing branches, got:\n%s", failBranchesOut)
 	}
 }

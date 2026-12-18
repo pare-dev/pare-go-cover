@@ -1,8 +1,9 @@
 .PHONY: fmt vet lint test cover-branch check
 
 GO ?= go
+GO_TEST_FLAGS ?=
 STATICCHECK ?= $(shell command -v staticcheck 2>/dev/null || echo "$$($(GO) env GOPATH)/bin/staticcheck")
-DOGFOOD_OUT ?= /tmp/pare-go-cover-dogfood.json
+COVER_OUT ?= /tmp/pare-go-cover-dogfood.json
 
 fmt:
 	@unformatted=$$(gofmt -l .); \
@@ -19,7 +20,7 @@ lint:
 	$(STATICCHECK) ./...
 
 test:
-	@out=$$($(GO) test -v -cover ./...); \
+	@out=$$($(GO) test $(GO_TEST_FLAGS) -v -cover ./...); \
 	status=$$?; \
 	echo "$$out"; \
 	if [ $$status -ne 0 ]; then exit $$status; fi; \
@@ -31,13 +32,13 @@ test:
 	fi
 
 cover-branch:
-	$(GO) run ./cmd/pare-go-cover -o $(DOGFOOD_OUT) ./...
-	@if grep -E '"missing_(lines|branches)": \[[^]]' $(DOGFOOD_OUT); then \
-		echo "Missing lines or branches found in $(DOGFOOD_OUT)"; \
+	$(GO) run ./cmd/pare-go-cover -o $(COVER_OUT) ./...
+	@if grep -E '"missing_(lines|branches)":\[[^]]' $(COVER_OUT); then \
+		echo "Missing lines or branches found in $(COVER_OUT)"; \
 		exit 1; \
 	fi
-	@if ! grep -q '"missing_lines": \[\]' $(DOGFOOD_OUT) || ! grep -q '"missing_branches": \[\]' $(DOGFOOD_OUT); then \
-		echo "Unexpected coverage report format in $(DOGFOOD_OUT)"; \
+	@if ! grep -q '"missing_lines":\[\]' $(COVER_OUT) || ! grep -q '"missing_branches":\[\]' $(COVER_OUT); then \
+		echo "Unexpected coverage report format in $(COVER_OUT)"; \
 		exit 1; \
 	fi
 

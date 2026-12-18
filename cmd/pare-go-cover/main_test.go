@@ -81,9 +81,12 @@ func TestCLIExitCodes(t *testing.T) {
 
 		outFile := filepath.Join(tmpMod, "coverage.json")
 		var out, errBuf bytes.Buffer
-		code := run([]string{"-C", tmpMod, "-o", outFile, "./..."}, &out, &errBuf)
+		code := run([]string{"-C", tmpMod, "-o", outFile, "-tags", "custom", "./..."}, &out, &errBuf)
 		if code != 0 {
 			t.Fatalf("code = %d, want 0; stderr=%s", code, errBuf.String())
+		}
+		if !bytes.Contains(out.Bytes(), []byte("[PASS]")) {
+			t.Fatalf("expected summary output on stdout, got: %s", out.String())
 		}
 		data, err := os.ReadFile(outFile)
 		if err != nil {
@@ -95,6 +98,19 @@ func TestCLIExitCodes(t *testing.T) {
 		}
 		if rep.Meta.Producer != report.ProducerName {
 			t.Fatalf("producer = %q, want %q", rep.Meta.Producer, report.ProducerName)
+		}
+		if len(rep.Meta.BuildTags) != 1 || rep.Meta.BuildTags[0] != "custom" {
+			t.Fatalf("BuildTags = %v, want [custom]", rep.Meta.BuildTags)
+		}
+
+		// Verify -q suppresses summary output.
+		var quietOut, quietErr bytes.Buffer
+		qCode := run([]string{"-C", tmpMod, "-o", outFile, "-q", "./..."}, &quietOut, &quietErr)
+		if qCode != 0 {
+			t.Fatalf("quiet code = %d, want 0", qCode)
+		}
+		if bytes.Contains(quietOut.Bytes(), []byte("Missing Lines")) {
+			t.Fatalf("expected -q to suppress summary table, got: %s", quietOut.String())
 		}
 	})
 

@@ -144,9 +144,15 @@ func TestOverlaySymlinkedWorkDir(t *testing.T) {
 		t.Skipf("symlinks not supported in this environment: %v", err)
 	}
 
-	rep, code, err := Run(Config{WorkDir: linkDir})
+	rep, code, err := Run(Config{WorkDir: linkDir, Tags: "beta,alpha"})
 	if err != nil || code != 0 {
 		t.Fatalf("Run(symlink) code=%d err=%v", code, err)
+	}
+	if len(rep.Meta.BuildTags) != 2 || rep.Meta.BuildTags[0] != "alpha" || rep.Meta.BuildTags[1] != "beta" {
+		t.Fatalf("BuildTags = %v, want [alpha beta]", rep.Meta.BuildTags)
+	}
+	if got := parseBuildTags("beta,alpha alpha\tbeta"); len(got) != 2 || got[0] != "alpha" || got[1] != "beta" {
+		t.Fatalf("parseBuildTags() = %v, want [alpha beta]", got)
 	}
 	fc, ok := rep.Files["sym.go"]
 	if !ok {
