@@ -10,6 +10,24 @@ import (
 	"github.com/pare-dev/pare-go-cover/internal/report"
 )
 
+func TestMainEntrypoint(t *testing.T) {
+	origArgs := os.Args
+	origExit := exitFunc
+	defer func() {
+		os.Args = origArgs
+		exitFunc = origExit
+	}()
+
+	var gotCode int
+	exitFunc = func(code int) { gotCode = code }
+	os.Args = []string{"pare-go-cover", "-unknown-flag"}
+
+	main()
+	if gotCode != 2 {
+		t.Fatalf("main() exit code = %d, want 2", gotCode)
+	}
+}
+
 func TestCLIExitCodes(t *testing.T) {
 	t.Run("exit 2 on invalid flag", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
@@ -19,9 +37,31 @@ func TestCLIExitCodes(t *testing.T) {
 		}
 	})
 
+	t.Run("exit 2 on empty -o flag", func(t *testing.T) {
+		var out, errBuf bytes.Buffer
+		code := run([]string{"-o", ""}, &out, &errBuf)
+		if code != 2 {
+			t.Fatalf("code = %d, want 2", code)
+		}
+	})
+
 	t.Run("exit 2 on missing coverprofile", func(t *testing.T) {
 		var out, errBuf bytes.Buffer
 		code := run([]string{"-coverprofile", "/nonexistent/profile.out"}, &out, &errBuf)
+		if code != 2 {
+			t.Fatalf("code = %d, want 2", code)
+		}
+	})
+
+	t.Run("exit 2 on unwritable output path", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		profPath := filepath.Join(tmpDir, "cover.out")
+		if err := os.WriteFile(profPath, []byte("mode: set\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// Writing to a directory path fails os.WriteFile.
+		var out, errBuf bytes.Buffer
+		code := run([]string{"-C", tmpDir, "-coverprofile", profPath, "-o", tmpDir}, &out, &errBuf)
 		if code != 2 {
 			t.Fatalf("code = %d, want 2", code)
 		}

@@ -10,8 +10,10 @@ import (
 	"github.com/pare-dev/pare-go-cover/internal/runner"
 )
 
+var exitFunc = os.Exit
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	exitFunc(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {

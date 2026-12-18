@@ -79,10 +79,12 @@ func Normalize(r *Report) {
 	}
 }
 
+var jsonMarshalIndent = json.MarshalIndent
+
 // MarshalJSON normalizes r and returns deterministic, indented JSON with a trailing newline.
 func MarshalJSON(r Report) ([]byte, error) {
 	Normalize(&r)
-	data, err := json.MarshalIndent(r, "", "  ")
+	data, err := jsonMarshalIndent(r, "", "  ")
 	if err != nil {
 		return nil, err
 	}

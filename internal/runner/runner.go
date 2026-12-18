@@ -30,19 +30,29 @@ type overlayConfig struct {
 	Replace map[string]string `json:"Replace"`
 }
 
+var (
+	osGetwd     = os.Getwd
+	filepathAbs = filepath.Abs
+	osMkdirTemp = os.MkdirTemp
+	osMkdirAll  = os.MkdirAll
+	osReadFile  = os.ReadFile
+	osWriteFile = os.WriteFile
+	jsonMarshal = json.MarshalIndent
+)
+
 // Run executes coverage collection and returns the normalized Report,
 // a CLI exit code (0 = success, 1 = go test failed, 2 = usage/parse/setup error),
 // and any error encountered.
 func Run(cfg Config) (report.Report, int, error) {
 	workDir := cfg.WorkDir
 	if workDir == "" {
-		wd, err := os.Getwd()
+		wd, err := osGetwd()
 		if err != nil {
 			return report.Report{}, 2, fmt.Errorf("getwd: %w", err)
 		}
 		workDir = wd
 	}
-	absWorkDir, err := filepath.Abs(workDir)
+	absWorkDir, err := filepathAbs(workDir)
 	if err != nil {
 		return report.Report{}, 2, fmt.Errorf("abs workdir: %w", err)
 	}
@@ -65,7 +75,7 @@ func Run(cfg Config) (report.Report, int, error) {
 		return report.Report{}, 2, fmt.Errorf("discover go files: %w", err)
 	}
 
-	tmpDir, err := os.MkdirTemp("", "pare-go-cover-*")
+	tmpDir, err := osMkdirTemp("", "pare-go-cover-*")
 	if err != nil {
 		return report.Report{}, 2, fmt.Errorf("create temp dir: %w", err)
 	}
@@ -77,7 +87,7 @@ func Run(cfg Config) (report.Report, int, error) {
 	trackedFiles := make([]string, 0, len(files))
 
 	for _, absPath := range files {
-		src, err := os.ReadFile(absPath)
+		src, err := osReadFile(absPath)
 		if err != nil {
 			return report.Report{}, 2, fmt.Errorf("read %s: %w", absPath, err)
 		}
@@ -92,10 +102,10 @@ func Run(cfg Config) (report.Report, int, error) {
 		}
 
 		dstPath := filepath.Join(tmpDir, "src", filepath.FromSlash(relPath))
-		if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+		if err := osMkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
 			return report.Report{}, 2, fmt.Errorf("mkdir temp src: %w", err)
 		}
-		if err := os.WriteFile(dstPath, instSrc, 0o644); err != nil {
+		if err := osWriteFile(dstPath, instSrc, 0o644); err != nil {
 			return report.Report{}, 2, fmt.Errorf("write instrumented %s: %w", relPath, err)
 		}
 
@@ -109,21 +119,21 @@ func Run(cfg Config) (report.Report, int, error) {
 		rtSrc := instrument.RuntimeSource(pkgName, maxID)
 		relDir := report.NormalizePath(absWorkDir, dir)
 		rtDst := filepath.Join(tmpDir, "rt", filepath.FromSlash(relDir), "pare_cover_rt.go")
-		if err := os.MkdirAll(filepath.Dir(rtDst), 0o755); err != nil {
+		if err := osMkdirAll(filepath.Dir(rtDst), 0o755); err != nil {
 			return report.Report{}, 2, fmt.Errorf("mkdir temp rt: %w", err)
 		}
-		if err := os.WriteFile(rtDst, rtSrc, 0o644); err != nil {
+		if err := osWriteFile(rtDst, rtSrc, 0o644); err != nil {
 			return report.Report{}, 2, fmt.Errorf("write runtime for %s: %w", dir, err)
 		}
 		overlay.Replace[filepath.Join(dir, "pare_cover_rt.go")] = rtDst
 	}
 
 	overlayPath := filepath.Join(tmpDir, "overlay.json")
-	overlayBytes, err := json.MarshalIndent(overlay, "", "  ")
+	overlayBytes, err := jsonMarshal(overlay, "", "  ")
 	if err != nil {
 		return report.Report{}, 2, fmt.Errorf("marshal overlay: %w", err)
 	}
-	if err := os.WriteFile(overlayPath, overlayBytes, 0o644); err != nil {
+	if err := osWriteFile(overlayPath, overlayBytes, 0o644); err != nil {
 		return report.Report{}, 2, fmt.Errorf("write overlay: %w", err)
 	}
 

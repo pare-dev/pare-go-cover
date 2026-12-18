@@ -2,6 +2,8 @@ package report
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,6 +19,23 @@ func TestNormalizePathPOSIX(t *testing.T) {
 	gotRel := NormalizePath("", "./pkg/a.go")
 	if gotRel != "pkg/a.go" {
 		t.Fatalf("NormalizePath(rel) = %q, want %q", gotRel, "pkg/a.go")
+	}
+}
+
+func TestNormalizeNilFilesAndInvalidLines(t *testing.T) {
+	var rep Report
+	Normalize(&rep)
+	if rep.Files == nil {
+		t.Fatalf("expected non-nil Files map")
+	}
+
+	rep.Files["a.go"] = FileCoverage{
+		ExecutedLines: []int{0, -1, 3, 1, 3},
+	}
+	Normalize(&rep)
+	got := rep.Files["a.go"].ExecutedLines
+	if len(got) != 2 || got[0] != 1 || got[1] != 3 {
+		t.Fatalf("ExecutedLines = %v, want [1 3]", got)
 	}
 }
 
@@ -79,5 +98,38 @@ func TestMarshalJSONDeterminismAndSchema(t *testing.T) {
 	}
 	if len(z.MissingBranches) != 2 || z.MissingBranches[0] != [2]int{5, -5} || z.MissingBranches[1] != [2]int{5, 6} {
 		t.Fatalf("MissingBranches = %v", z.MissingBranches)
+	}
+}
+
+func TestMarshalJSONAndWriteFileErrors(t *testing.T) {
+	tmpDir := t.TempDir()
+	outPath := filepath.Join(tmpDir, "nested", "cov.json")
+	if err := WriteFile(outPath, Report{Meta: NewMeta()}); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	if _, err := os.Stat(outPath); err != nil {
+		t.Fatalf("expected artifact at %s: %v", outPath, err)
+	}
+
+	// MkdirAll error: parent is an existing file.
+	blocker := filepath.Join(tmpDir, "blocker")
+	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(filepath.Join(blocker, "cov.json"), Report{Meta: NewMeta()}); err == nil {
+		t.Fatalf("expected MkdirAll error when parent is a file")
+	}
+
+	// MarshalJSON error via hook.
+	orig := jsonMarshalIndent
+	defer func() { jsonMarshalIndent = orig }()
+	jsonMarshalIndent = func(any, string, string) ([]byte, error) {
+		return nil, errors.New("marshal boom")
+	}
+	if _, err := MarshalJSON(Report{}); err == nil {
+		t.Fatalf("expected MarshalJSON error")
+	}
+	if err := WriteFile(filepath.Join(tmpDir, "err.json"), Report{}); err == nil {
+		t.Fatalf("expected WriteFile error when MarshalJSON fails")
 	}
 }
