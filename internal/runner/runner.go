@@ -1,0 +1,244 @@
+package runner
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/pare-dev/pare-go-cover/internal/instrument"
+	"github.com/pare-dev/pare-go-cover/internal/report"
+)
+
+// Config configures a coverage run.
+type Config struct {
+	WorkDir      string
+	Targets      []string
+	CoverProfile string
+	Stdout       io.Writer
+	Stderr       io.Writer
+}
+
+type overlayConfig struct {
+	Replace map[string]string `json:"Replace"`
+}
+
+// Run executes coverage collection and returns the normalized Report,
+// a CLI exit code (0 = success, 1 = go test failed, 2 = usage/parse/setup error),
+// and any error encountered.
+func Run(cfg Config) (report.Report, int, error) {
+	workDir := cfg.WorkDir
+	if workDir == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			return report.Report{}, 2, fmt.Errorf("getwd: %w", err)
+		}
+		workDir = wd
+	}
+	absWorkDir, err := filepath.Abs(workDir)
+	if err != nil {
+		return report.Report{}, 2, fmt.Errorf("abs workdir: %w", err)
+	}
+
+	if cfg.CoverProfile != "" {
+		rep, err := ParseCoverProfile(absWorkDir, cfg.CoverProfile)
+		if err != nil {
+			return report.Report{}, 2, err
+		}
+		return rep, 0, nil
+	}
+
+	targets := cfg.Targets
+	if len(targets) == 0 {
+		targets = []string{"./..."}
+	}
+
+	files, err := discoverGoFiles(absWorkDir)
+	if err != nil {
+		return report.Report{}, 2, fmt.Errorf("discover go files: %w", err)
+	}
+
+	tmpDir, err := os.MkdirTemp("", "pare-go-cover-*")
+	if err != nil {
+		return report.Report{}, 2, fmt.Errorf("create temp dir: %w", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	reg := instrument.NewRegistry()
+	overlay := overlayConfig{Replace: make(map[string]string)}
+	pkgDirs := make(map[string]string)
+	trackedFiles := make([]string, 0, len(files))
+
+	for _, absPath := range files {
+		src, err := os.ReadFile(absPath)
+		if err != nil {
+			return report.Report{}, 2, fmt.Errorf("read %s: %w", absPath, err)
+		}
+		pkgName, err := instrument.PackageName(absPath, src)
+		if err != nil {
+			return report.Report{}, 2, fmt.Errorf("parse package %s: %w", absPath, err)
+		}
+		relPath := report.NormalizePath(absWorkDir, absPath)
+		instSrc, err := instrument.InstrumentFile(reg, relPath, src)
+		if err != nil {
+			return report.Report{}, 2, err
+		}
+
+		dstPath := filepath.Join(tmpDir, "src", filepath.FromSlash(relPath))
+		if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+			return report.Report{}, 2, fmt.Errorf("mkdir temp src: %w", err)
+		}
+		if err := os.WriteFile(dstPath, instSrc, 0o644); err != nil {
+			return report.Report{}, 2, fmt.Errorf("write instrumented %s: %w", relPath, err)
+		}
+
+		overlay.Replace[absPath] = dstPath
+		pkgDirs[filepath.Dir(absPath)] = pkgName
+		trackedFiles = append(trackedFiles, relPath)
+	}
+
+	maxID := reg.MaxID()
+	for dir, pkgName := range pkgDirs {
+		rtSrc := instrument.RuntimeSource(pkgName, maxID)
+		relDir := report.NormalizePath(absWorkDir, dir)
+		rtDst := filepath.Join(tmpDir, "rt", filepath.FromSlash(relDir), "pare_cover_rt.go")
+		if err := os.MkdirAll(filepath.Dir(rtDst), 0o755); err != nil {
+			return report.Report{}, 2, fmt.Errorf("mkdir temp rt: %w", err)
+		}
+		if err := os.WriteFile(rtDst, rtSrc, 0o644); err != nil {
+			return report.Report{}, 2, fmt.Errorf("write runtime for %s: %w", dir, err)
+		}
+		overlay.Replace[filepath.Join(dir, "pare_cover_rt.go")] = rtDst
+	}
+
+	overlayPath := filepath.Join(tmpDir, "overlay.json")
+	overlayBytes, err := json.MarshalIndent(overlay, "", "  ")
+	if err != nil {
+		return report.Report{}, 2, fmt.Errorf("marshal overlay: %w", err)
+	}
+	if err := os.WriteFile(overlayPath, overlayBytes, 0o644); err != nil {
+		return report.Report{}, 2, fmt.Errorf("write overlay: %w", err)
+	}
+
+	tracePath := filepath.Join(tmpDir, "trace.log")
+	args := make([]string, 0, 4+len(targets))
+	args = append(args, "test", "-count=1", "-overlay", overlayPath)
+	args = append(args, targets...)
+
+	cmd := exec.Command("go", args...)
+	cmd.Dir = absWorkDir
+	cmd.Env = append(os.Environ(), "PARE_GO_COVER_TRACE="+tracePath)
+	if cfg.Stdout != nil {
+		cmd.Stdout = cfg.Stdout
+	}
+	if cfg.Stderr != nil {
+		cmd.Stderr = cfg.Stderr
+	}
+
+	testErr := cmd.Run()
+
+	hits, err := readTraceFile(tracePath)
+	if err != nil {
+		return report.Report{}, 2, fmt.Errorf("read trace: %w", err)
+	}
+
+	rep := buildReport(trackedFiles, reg, hits)
+	if testErr != nil {
+		return rep, 1, testErr
+	}
+	return rep, 0, nil
+}
+
+func discoverGoFiles(root string) ([]string, error) {
+	var files []string
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			name := d.Name()
+			if path != root && (strings.HasPrefix(name, ".") || name == "vendor" || name == "testdata") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		name := d.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		files = append(files, path)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(files)
+	return files, nil
+}
+
+func readTraceFile(path string) (map[uint32]bool, error) {
+	hits := make(map[uint32]bool)
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return hits, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		v, err := strconv.ParseUint(line, 10, 32)
+		if err != nil {
+			continue
+		}
+		hits[uint32(v)] = true
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return hits, nil
+}
+
+func buildReport(trackedFiles []string, reg *instrument.Registry, hits map[uint32]bool) report.Report {
+	rep := report.Report{
+		Meta:  report.NewMeta(),
+		Files: make(map[string]report.FileCoverage, len(trackedFiles)),
+	}
+	for _, f := range trackedFiles {
+		rep.Files[f] = report.FileCoverage{}
+	}
+	for _, p := range reg.Probes {
+		fc := rep.Files[p.File]
+		switch p.Kind {
+		case instrument.ProbeLine:
+			if hits[p.ID] {
+				fc.ExecutedLines = append(fc.ExecutedLines, p.Line)
+			} else {
+				fc.MissingLines = append(fc.MissingLines, p.Line)
+			}
+		case instrument.ProbeBranch:
+			br := [2]int{p.From, p.To}
+			if hits[p.ID] {
+				fc.ExecutedBranches = append(fc.ExecutedBranches, br)
+			} else {
+				fc.MissingBranches = append(fc.MissingBranches, br)
+			}
+		}
+		rep.Files[p.File] = fc
+	}
+	report.Normalize(&rep)
+	return rep
+}
