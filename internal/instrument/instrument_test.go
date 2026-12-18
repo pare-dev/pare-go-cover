@@ -201,10 +201,15 @@ func TestInstrumentErrorsAndEdgeCases(t *testing.T) {
 		t.Fatalf("instrumentExpr(nil) = %v, want nil", got)
 	}
 
-	// Defensive guards in decl/switch/type-switch/select.
+	// Defensive guards in decl/switch/type-switch/select/if/go/defer/range/funclit.
 	fi.instrumentDeclStmt(&ast.DeclStmt{Decl: &ast.BadDecl{}})
 	fi.instrumentDeclStmt(&ast.DeclStmt{Decl: &ast.GenDecl{Tok: token.VAR, Specs: []ast.Spec{&ast.ImportSpec{}}}})
 	fi.instrumentSwitchStmt(&ast.SwitchStmt{Body: &ast.BlockStmt{List: []ast.Stmt{&ast.EmptyStmt{}}}})
 	fi.instrumentTypeSwitchStmt(&ast.TypeSwitchStmt{Body: &ast.BlockStmt{List: []ast.Stmt{&ast.EmptyStmt{}}}})
 	fi.instrumentSelectStmt(&ast.SelectStmt{Body: &ast.BlockStmt{List: []ast.Stmt{&ast.EmptyStmt{}}}})
+	fi.instrumentSingleStmt(&ast.GoStmt{})
+	fi.instrumentSingleStmt(&ast.DeferStmt{})
+	fi.instrumentIfStmt(&ast.IfStmt{Body: &ast.BlockStmt{}, Else: &ast.EmptyStmt{}})
+	fi.instrumentRangeStmt(&ast.RangeStmt{Body: &ast.BlockStmt{}})
+	fi.instrumentExpr(&ast.FuncLit{})
 }

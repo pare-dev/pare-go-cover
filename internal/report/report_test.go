@@ -111,6 +111,12 @@ func TestMarshalJSONAndWriteFileErrors(t *testing.T) {
 		t.Fatalf("expected artifact at %s: %v", outPath, err)
 	}
 
+	// WriteFile with bare filename in current directory (filepath.Dir == ".").
+	t.Chdir(tmpDir)
+	if err := WriteFile("bare.json", Report{Meta: NewMeta()}); err != nil {
+		t.Fatalf("WriteFile(bare.json) error = %v", err)
+	}
+
 	// MkdirAll error: parent is an existing file.
 	blocker := filepath.Join(tmpDir, "blocker")
 	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {

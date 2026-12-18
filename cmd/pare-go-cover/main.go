@@ -50,9 +50,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		Stderr:       stderr,
 	})
 	if code == 2 {
-		if err != nil {
-			fmt.Fprintf(stderr, "pare-go-cover: %v\n", err)
-		}
+		fmt.Fprintf(stderr, "pare-go-cover: %v\n", err)
 		return 2
 	}
 

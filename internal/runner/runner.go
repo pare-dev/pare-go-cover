@@ -232,14 +232,13 @@ func buildReport(trackedFiles []string, reg *instrument.Registry, hits map[uint3
 	}
 	for _, p := range reg.Probes {
 		fc := rep.Files[p.File]
-		switch p.Kind {
-		case instrument.ProbeLine:
+		if p.Kind == instrument.ProbeLine {
 			if hits[p.ID] {
 				fc.ExecutedLines = append(fc.ExecutedLines, p.Line)
 			} else {
 				fc.MissingLines = append(fc.MissingLines, p.Line)
 			}
-		case instrument.ProbeBranch:
+		} else {
 			br := [2]int{p.From, p.To}
 			if hits[p.ID] {
 				fc.ExecutedBranches = append(fc.ExecutedBranches, br)

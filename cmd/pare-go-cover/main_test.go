@@ -81,7 +81,7 @@ func TestCLIExitCodes(t *testing.T) {
 
 		outFile := filepath.Join(tmpMod, "coverage.json")
 		var out, errBuf bytes.Buffer
-		code := run([]string{"-C", tmpMod, "-o", outFile}, &out, &errBuf)
+		code := run([]string{"-C", tmpMod, "-o", outFile, "./..."}, &out, &errBuf)
 		if code != 0 {
 			t.Fatalf("code = %d, want 0; stderr=%s", code, errBuf.String())
 		}
@@ -112,7 +112,7 @@ func TestCLIExitCodes(t *testing.T) {
 
 		outFile := filepath.Join(tmpMod, "coverage.json")
 		var out, errBuf bytes.Buffer
-		code := run([]string{"-C", tmpMod, "-o", outFile}, &out, &errBuf)
+		code := run([]string{"-C", tmpMod, "-o", outFile, "./..."}, &out, &errBuf)
 		if code != 1 {
 			t.Fatalf("code = %d, want 1; stderr=%s", code, errBuf.String())
 		}
