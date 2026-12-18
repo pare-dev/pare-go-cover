@@ -27,8 +27,8 @@ jobs:
       - name: Install staticcheck
         run: go install honnef.co/go/tools/cmd/staticcheck@latest
 
-      - name: Run fmt, vet, and lint
-        run: make fmt vet lint
+      - name: Run fmt, vet, lint, and dogfood
+        run: make fmt vet lint dogfood
 
   test:
     runs-on: ${{ matrix.os }}

@@ -48,7 +48,11 @@ func Run(a, b bool, n int) (out int) {
 	if err := os.WriteFile(srcPath, []byte(src), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(srcPath, 0o644) })
+	t.Cleanup(func() {
+		if err := os.Chmod(srcPath, 0o644); err != nil {
+			t.Errorf("restore chmod %s: %v", srcPath, err)
+		}
+	})
 
 	// Unmatched build-tag file: must still be reported raw (zero masking).
 	unmatched := `//go:build ignore_this_tag
@@ -62,10 +66,15 @@ func Unreached() int {
 	return 0
 }
 `
-	if err := os.WriteFile(filepath.Join(tmpMod, "unmatched.go"), []byte(unmatched), 0o444); err != nil {
+	unmatchedPath := filepath.Join(tmpMod, "unmatched.go")
+	if err := os.WriteFile(unmatchedPath, []byte(unmatched), 0o444); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(filepath.Join(tmpMod, "unmatched.go"), 0o644) })
+	t.Cleanup(func() {
+		if err := os.Chmod(unmatchedPath, 0o644); err != nil {
+			t.Errorf("restore chmod %s: %v", unmatchedPath, err)
+		}
+	})
 
 	testSrc := `package evil
 

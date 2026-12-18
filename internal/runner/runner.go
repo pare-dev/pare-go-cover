@@ -68,11 +68,6 @@ func Run(cfg Config) (report.Report, int, error) {
 		return rep, 0, nil
 	}
 
-	targets := cfg.Targets
-	if len(targets) == 0 {
-		targets = []string{"./..."}
-	}
-
 	files, err := discoverGoFiles(absWorkDir)
 	if err != nil {
 		return report.Report{}, 2, fmt.Errorf("discover go files: %w", err)
@@ -85,63 +80,103 @@ func Run(cfg Config) (report.Report, int, error) {
 	defer os.RemoveAll(tmpDir)
 	tmpDir = resolvePath(tmpDir)
 
+	overlayPath, trackedFiles, reg, err := prepareOverlay(absWorkDir, tmpDir, files)
+	if err != nil {
+		return report.Report{}, 2, err
+	}
+
+	tracePath := filepath.Join(tmpDir, "trace.log")
+	testErr := runGoTest(absWorkDir, overlayPath, tracePath, cfg)
+
+	hits, err := readTraceFile(tracePath)
+	if err != nil {
+		return report.Report{}, 2, fmt.Errorf("read trace: %w", err)
+	}
+
+	rep := buildReport(trackedFiles, reg, hits)
+	rep.Meta.BuildTags = parseBuildTags(cfg.Tags)
+	if testErr != nil {
+		return rep, 1, testErr
+	}
+	return rep, 0, nil
+}
+
+func prepareOverlay(absWorkDir, tmpDir string, files []string) (string, []string, *instrument.Registry, error) {
 	reg := instrument.NewRegistry()
 	overlay := overlayConfig{Replace: make(map[string]string)}
 	pkgDirs := make(map[string]string)
 	trackedFiles := make([]string, 0, len(files))
 
 	for _, absPath := range files {
-		src, err := osReadFile(absPath)
+		relPath, pkgName, dstPath, err := instrumentToTemp(absWorkDir, tmpDir, absPath, reg)
 		if err != nil {
-			return report.Report{}, 2, fmt.Errorf("read %s: %w", absPath, err)
+			return "", nil, nil, err
 		}
-		pkgName, err := instrument.PackageName(absPath, src)
-		if err != nil {
-			return report.Report{}, 2, fmt.Errorf("parse package %s: %w", absPath, err)
-		}
-		relPath := report.NormalizePath(absWorkDir, absPath)
-		instSrc, err := instrument.InstrumentFile(reg, relPath, src)
-		if err != nil {
-			return report.Report{}, 2, err
-		}
-
-		dstPath := filepath.Join(tmpDir, "src", filepath.FromSlash(relPath))
-		if err := osMkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
-			return report.Report{}, 2, fmt.Errorf("mkdir temp src: %w", err)
-		}
-		if err := osWriteFile(dstPath, instSrc, 0o644); err != nil {
-			return report.Report{}, 2, fmt.Errorf("write instrumented %s: %w", relPath, err)
-		}
-
 		overlay.Replace[absPath] = dstPath
 		pkgDirs[filepath.Dir(absPath)] = pkgName
 		trackedFiles = append(trackedFiles, relPath)
 	}
 
-	maxID := reg.MaxID()
-	for dir, pkgName := range pkgDirs {
-		rtSrc := instrument.RuntimeSource(pkgName, maxID)
-		relDir := report.NormalizePath(absWorkDir, dir)
-		rtDst := filepath.Join(tmpDir, "rt", filepath.FromSlash(relDir), "pare_cover_rt.go")
-		if err := osMkdirAll(filepath.Dir(rtDst), 0o755); err != nil {
-			return report.Report{}, 2, fmt.Errorf("mkdir temp rt: %w", err)
-		}
-		if err := osWriteFile(rtDst, rtSrc, 0o644); err != nil {
-			return report.Report{}, 2, fmt.Errorf("write runtime for %s: %w", dir, err)
-		}
-		overlay.Replace[filepath.Join(dir, "pare_cover_rt.go")] = rtDst
+	if err := writeRuntimeOverlays(absWorkDir, tmpDir, pkgDirs, reg.MaxID(), &overlay); err != nil {
+		return "", nil, nil, err
 	}
 
 	overlayPath := filepath.Join(tmpDir, "overlay.json")
 	overlayBytes, err := jsonMarshal(overlay, "", "  ")
 	if err != nil {
-		return report.Report{}, 2, fmt.Errorf("marshal overlay: %w", err)
+		return "", nil, nil, fmt.Errorf("marshal overlay: %w", err)
 	}
 	if err := osWriteFile(overlayPath, overlayBytes, 0o644); err != nil {
-		return report.Report{}, 2, fmt.Errorf("write overlay: %w", err)
+		return "", nil, nil, fmt.Errorf("write overlay: %w", err)
 	}
+	return overlayPath, trackedFiles, reg, nil
+}
 
-	tracePath := filepath.Join(tmpDir, "trace.log")
+func instrumentToTemp(absWorkDir, tmpDir, absPath string, reg *instrument.Registry) (string, string, string, error) {
+	src, err := osReadFile(absPath)
+	if err != nil {
+		return "", "", "", fmt.Errorf("read %s: %w", absPath, err)
+	}
+	pkgName, err := instrument.PackageName(absPath, src)
+	if err != nil {
+		return "", "", "", fmt.Errorf("parse package %s: %w", absPath, err)
+	}
+	relPath := report.NormalizePath(absWorkDir, absPath)
+	instSrc, err := instrument.InstrumentFile(reg, relPath, src)
+	if err != nil {
+		return "", "", "", err
+	}
+	dstPath := filepath.Join(tmpDir, "src", filepath.FromSlash(relPath))
+	if err := osMkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
+		return "", "", "", fmt.Errorf("mkdir temp src: %w", err)
+	}
+	if err := osWriteFile(dstPath, instSrc, 0o644); err != nil {
+		return "", "", "", fmt.Errorf("write instrumented %s: %w", relPath, err)
+	}
+	return relPath, pkgName, dstPath, nil
+}
+
+func writeRuntimeOverlays(absWorkDir, tmpDir string, pkgDirs map[string]string, maxID uint32, overlay *overlayConfig) error {
+	for dir, pkgName := range pkgDirs {
+		rtSrc := instrument.RuntimeSource(pkgName, maxID)
+		relDir := report.NormalizePath(absWorkDir, dir)
+		rtDst := filepath.Join(tmpDir, "rt", filepath.FromSlash(relDir), "pare_cover_rt.go")
+		if err := osMkdirAll(filepath.Dir(rtDst), 0o755); err != nil {
+			return fmt.Errorf("mkdir temp rt: %w", err)
+		}
+		if err := osWriteFile(rtDst, rtSrc, 0o644); err != nil {
+			return fmt.Errorf("write runtime for %s: %w", dir, err)
+		}
+		overlay.Replace[filepath.Join(dir, "pare_cover_rt.go")] = rtDst
+	}
+	return nil
+}
+
+func runGoTest(absWorkDir, overlayPath, tracePath string, cfg Config) error {
+	targets := cfg.Targets
+	if len(targets) == 0 {
+		targets = []string{"./..."}
+	}
 	args := make([]string, 0, 6+len(targets))
 	args = append(args, "test", "-count=1", "-overlay", overlayPath)
 	if cfg.Tags != "" {
@@ -158,20 +193,7 @@ func Run(cfg Config) (report.Report, int, error) {
 	if cfg.Stderr != nil {
 		cmd.Stderr = cfg.Stderr
 	}
-
-	testErr := cmd.Run()
-
-	hits, err := readTraceFile(tracePath)
-	if err != nil {
-		return report.Report{}, 2, fmt.Errorf("read trace: %w", err)
-	}
-
-	rep := buildReport(trackedFiles, reg, hits)
-	rep.Meta.BuildTags = parseBuildTags(cfg.Tags)
-	if testErr != nil {
-		return rep, 1, testErr
-	}
-	return rep, 0, nil
+	return cmd.Run()
 }
 
 func parseBuildTags(raw string) []string {

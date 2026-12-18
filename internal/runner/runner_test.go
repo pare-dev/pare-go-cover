@@ -413,7 +413,9 @@ func TestRunErrorPaths(t *testing.T) {
 	osMkdirTemp = func(dir, pattern string) (string, error) {
 		d, err := origMkdirTemp2(dir, pattern)
 		if err == nil {
-			_ = os.MkdirAll(filepath.Join(d, "trace.log"), 0o755)
+			if mkErr := os.MkdirAll(filepath.Join(d, "trace.log"), 0o755); mkErr != nil {
+				t.Errorf("mkdir trace.log: %v", mkErr)
+			}
 		}
 		return d, err
 	}

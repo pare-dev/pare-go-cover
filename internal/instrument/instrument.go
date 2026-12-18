@@ -218,6 +218,14 @@ func (f *fileInstrumentor) instrumentSingleStmt(stmt ast.Stmt) ast.Stmt {
 		f.instrumentSelectStmt(s)
 	case *ast.BlockStmt:
 		s.List = f.instrumentStmtList(s.List)
+	default:
+		f.instrumentLeafStmt(stmt)
+	}
+	return stmt
+}
+
+func (f *fileInstrumentor) instrumentLeafStmt(stmt ast.Stmt) {
+	switch s := stmt.(type) {
 	case *ast.AssignStmt:
 		for i, rhs := range s.Rhs {
 			s.Rhs[i] = f.instrumentExpr(rhs)
@@ -244,7 +252,6 @@ func (f *fileInstrumentor) instrumentSingleStmt(stmt ast.Stmt) ast.Stmt {
 	case *ast.LabeledStmt:
 		s.Stmt = f.instrumentSingleStmt(s.Stmt)
 	}
-	return stmt
 }
 
 func (f *fileInstrumentor) instrumentIfStmt(s *ast.IfStmt) {
@@ -397,22 +404,7 @@ func (f *fileInstrumentor) instrumentExpr(expr ast.Expr) ast.Expr {
 	}
 	switch e := expr.(type) {
 	case *ast.BinaryExpr:
-		e.X = f.instrumentExpr(e.X)
-		e.Y = f.instrumentExpr(e.Y)
-		if e.Op == token.LAND {
-			fromLine := f.lineOf(e.OpPos)
-			rhsLine := f.lineOf(e.Y.Pos())
-			rhsID := f.reg.AddBranch(f.relPath, fromLine, rhsLine)
-			shortID := f.reg.AddBranch(f.relPath, fromLine, -fromLine)
-			e.X = condExpr(e.X, rhsID, shortID)
-		} else if e.Op == token.LOR {
-			fromLine := f.lineOf(e.OpPos)
-			rhsLine := f.lineOf(e.Y.Pos())
-			shortID := f.reg.AddBranch(f.relPath, fromLine, -fromLine)
-			rhsID := f.reg.AddBranch(f.relPath, fromLine, rhsLine)
-			e.X = condExpr(e.X, shortID, rhsID)
-		}
-		return e
+		return f.instrumentBinaryExpr(e)
 	case *ast.UnaryExpr:
 		e.X = f.instrumentExpr(e.X)
 		return e
@@ -432,6 +424,32 @@ func (f *fileInstrumentor) instrumentExpr(expr ast.Expr) ast.Expr {
 			e.Elts[i] = f.instrumentExpr(elt)
 		}
 		return e
+	default:
+		return f.instrumentSubExpr(expr)
+	}
+}
+
+func (f *fileInstrumentor) instrumentBinaryExpr(e *ast.BinaryExpr) ast.Expr {
+	e.X = f.instrumentExpr(e.X)
+	e.Y = f.instrumentExpr(e.Y)
+	if e.Op == token.LAND {
+		fromLine := f.lineOf(e.OpPos)
+		rhsLine := f.lineOf(e.Y.Pos())
+		rhsID := f.reg.AddBranch(f.relPath, fromLine, rhsLine)
+		shortID := f.reg.AddBranch(f.relPath, fromLine, -fromLine)
+		e.X = condExpr(e.X, rhsID, shortID)
+	} else if e.Op == token.LOR {
+		fromLine := f.lineOf(e.OpPos)
+		rhsLine := f.lineOf(e.Y.Pos())
+		shortID := f.reg.AddBranch(f.relPath, fromLine, -fromLine)
+		rhsID := f.reg.AddBranch(f.relPath, fromLine, rhsLine)
+		e.X = condExpr(e.X, shortID, rhsID)
+	}
+	return e
+}
+
+func (f *fileInstrumentor) instrumentSubExpr(expr ast.Expr) ast.Expr {
+	switch e := expr.(type) {
 	case *ast.KeyValueExpr:
 		e.Key = f.instrumentExpr(e.Key)
 		e.Value = f.instrumentExpr(e.Value)
